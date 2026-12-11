@@ -1,13 +1,19 @@
 import { CommonModule } from '@angular/common';
 import { Component, EventEmitter, Output } from '@angular/core';
-import { FormsModule, NgForm } from '@angular/forms';
+import {
+  FormBuilder,
+  FormGroup,
+  ReactiveFormsModule,
+  Validators,
+} from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
+import { CustomValidatorsService } from '../../../../validators/custom-validators.service';
 import { ServiciosService } from '../../../services/servicios.service';
 
 @Component({
   selector: 'app-registrocliente',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, ReactiveFormsModule],
   templateUrl: './registrocliente.html',
   styleUrls: ['./registrocliente.css'],
 })
@@ -18,27 +24,67 @@ export class Registrocliente {
 
   correoValido = false;
   validandoCorreo = false;
+  registrando = false;
   mostrarPassword = false;
-  mostrarRegistro = true;
-  formularioEnviado = false;
-
   tokenVerificacion: string | null = null;
+  mensajeNotificacion: string | null = null;
+  fechaMaxima = new Date().toISOString().slice(0, 10);
 
-  form = {
-    nombre: '',
-    apellido: '',
-    fecha_nacimiento: '',
-    telefono: '',
-    correo: '',
-    password: '',
-    ci: '',
-  };
+  form: FormGroup;
 
   constructor(
+    private fb: FormBuilder,
     private servicios: ServiciosService,
     private router: Router,
     private route: ActivatedRoute,
-  ) {}
+    private customValidators: CustomValidatorsService,
+  ) {
+    this.form = this.fb.group({
+      nombre: [
+        '',
+        [
+          Validators.required,
+          Validators.minLength(3),
+          Validators.maxLength(20),
+          this.customValidators.soloTexto(),
+          this.customValidators.limpiarEspaciosValidator(),
+        ],
+      ],
+      apellido: [
+        '',
+        [
+          Validators.required,
+          Validators.minLength(3),
+          Validators.maxLength(20),
+          this.customValidators.soloTexto(),
+          this.customValidators.limpiarEspaciosValidator(),
+        ],
+      ],
+      fecha_nacimiento: [
+        '',
+        [Validators.required, this.customValidators.mayorDeEdad()],
+      ],
+      telefono: [
+        '',
+        [
+          Validators.required,
+          this.customValidators.telefonoValido(),
+          this.customValidators.soloNumeros(),
+        ],
+        [this.customValidators.telefonoUnico()],
+      ],
+      correo: [
+        '',
+        [Validators.required, this.customValidators.correoValido()],
+        [this.customValidators.correoUnico()],
+      ],
+      password: [
+        '',
+        [Validators.required, this.customValidators.passwordSegura()],
+      ],
+      ci: ['', [Validators.required]],
+    });
+  }
 
   ngOnInit() {
     this.tokenVerificacion = this.route.snapshot.paramMap.get('token');
@@ -46,8 +92,9 @@ export class Registrocliente {
     if (this.tokenVerificacion) {
       this.servicios.confirmarRegistro(this.tokenVerificacion).subscribe({
         next: (res: any) => {
+          this.form.patchValue(res.datos);
+          this.form.markAllAsTouched();
           this.correoValido = true;
-          this.form = res.datos;
           this.mostrarMensaje(
             'Correo verificado correctamente. Revise sus datos y haga clic en Crear Cuenta.',
           );
@@ -62,110 +109,25 @@ export class Registrocliente {
     }
   }
 
-  // VALIDACIONES / FILTROS
-
-  soloTexto(event: any, campo: 'nombre' | 'apellido') {
-    let valor = event.target.value;
-
-    // Solo letras y espacios, incluyendo tildes y ñ
-    valor = valor.replace(/[^a-zA-ZáéíóúÁÉÍÓÚñÑ\s]/g, '');
-    valor = valor.replace(/\s{2,}/g, ' ');
-
-    this.form[campo] = valor;
-  }
-
-  soloNumeros(event: any, campo: 'telefono' | 'ci') {
-    let valor = event.target.value.replace(/\D/g, '');
-
-    if (campo === 'telefono') {
-      valor = valor.slice(0, 8);
-    }
-
-    if (campo === 'ci') {
-      valor = valor.slice(0, 10);
-    }
-
-    this.form[campo] = valor;
-  }
-
-  ciValido(ci: string): boolean {
-    return /^\d{7,10}$/.test(ci);
-  }
-
-  validarPasswordInput(event: any) {
-    let valor = event.target.value;
-
-    valor = valor.replace(/\s/g, '');
-
-    valor = valor.slice(0, 11);
-
-    this.form.password = valor;
+  controlInvalido(campo: string): boolean {
+    const control = this.form.get(campo);
+    return !!control && control.invalid && control.touched;
   }
 
   correoModificado() {
     this.correoValido = false;
   }
 
-  passwordValida(password: string): boolean {
-    if (password.length !== 11) return false;
-
-    const mayusculas = (password.match(/[A-Z]/g) || []).length;
-    const minusculas = (password.match(/[a-z]/g) || []).length;
-    const numeros = (password.match(/[0-9]/g) || []).length;
-    const especiales = (password.match(/[^A-Za-z0-9]/g) || []).length;
-
-    return (
-      mayusculas >= 1 &&
-      minusculas >= 1 &&
-      numeros >= 1 &&
-      especiales === 1
-    );
-  }
-
-  telefonoValido(telefono: string): boolean {
-    return /^[67]\d{7}$/.test(telefono);
-  }
- 
-  nombreValido(nombre: string): boolean {
-    return /^[a-zA-ZáéíóúÁÉÍÓÚñÑ\s]+$/.test(nombre.trim());
-  }
-
-  emailValido(correo: string): boolean {
-    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo);
-  }
-
-  formularioValido(): boolean {
-    return (
-      this.form.nombre.trim() !== '' &&
-      this.nombreValido(this.form.nombre) &&
-      this.form.apellido.trim() !== '' &&
-      this.nombreValido(this.form.apellido) &&
-      this.form.fecha_nacimiento.trim() !== '' &&
-      this.telefonoValido(this.form.telefono) &&
-      this.emailValido(this.form.correo) &&
-      this.passwordValida(this.form.password) &&
-      this.ciValido(this.form.ci)
-    );
-  }
-
   verificarCorreo() {
-    if (!this.formularioValido()) {
-      this.mostrarMensaje(
-        'Complete correctamente todos los campos antes de validar el correo.',
-      );
-      return;
-    }
-
-    if (!this.emailValido(this.form.correo)) {
-      this.mostrarMensaje('Ingrese un correo electrónico válido.');
+    this.form.markAllAsTouched();
+    if (this.form.invalid || this.form.pending || this.validandoCorreo) {
       return;
     }
 
     this.validandoCorreo = true;
-
-    this.servicios.validarCorreo(this.form.correo).subscribe({
+    this.servicios.validarCorreo(this.form.get('correo')?.value).subscribe({
       next: () => {
-        this.servicios.enviarVerificacion(this.form).subscribe({
+        this.servicios.enviarVerificacion(this.form.getRawValue()).subscribe({
           next: () => {
             this.mostrarMensaje(
               'Validación correcta. Se envió un correo de verificación. Revise su bandeja de entrada.',
@@ -188,28 +150,27 @@ export class Registrocliente {
     });
   }
 
-  registrar(formulario: NgForm) {
-    this.formularioEnviado = true;
-
-    if (formulario.invalid || !this.formularioValido()) {
-      this.mostrarMensaje(
-        'Por favor complete correctamente todos los campos obligatorios.',
-      );
+  registrar() {
+    this.form.markAllAsTouched();
+    if (
+      this.form.invalid ||
+      this.form.pending ||
+      !this.correoValido ||
+      this.registrando
+    ) {
       return;
     }
 
-    if (!this.correoValido) {
-      this.mostrarMensaje('Debe verificar su correo antes de crear la cuenta.');
-      return;
-    }
-
-    this.servicios.registrarCliente(this.form).subscribe({
+    this.registrando = true;
+    this.servicios.registrarCliente(this.form.getRawValue()).subscribe({
       next: () => {
+        this.registrando = false;
         this.mostrarMensaje('Registro exitoso. Ahora puede iniciar sesión.');
         this.registroCompleto.emit();
         this.router.navigate(['/login']);
       },
       error: (err) => {
+        this.registrando = false;
         this.mostrarMensaje(err.error?.error || 'Error al registrar.');
       },
     });
@@ -224,8 +185,6 @@ export class Registrocliente {
     this.notificacion.emit(mensaje);
     setTimeout(() => (this.mensajeNotificacion = null), 4000);
   }
-
-  mensajeNotificacion: string | null = null;
 
   onNotificacion(msg: string) {
     this.mensajeNotificacion = msg;
